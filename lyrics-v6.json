@@ -1,0 +1,79 @@
+{
+  "_help": "CLIP TIMELINE: song.mp3 is a 46-second clip (original song 0:11 to 0:57). 'start'/'end' are seconds on the CLIP's own timeline: 0 = first moment of the clip = original 0:11 (clip time = original time - 11). Lyric times below were given on the ORIGINAL timeline (12-15, 16-17, 18-21, 21-24, 35-37, 38-40, 41-43, 44-46, 47-52, 53-58) and converted by subtracting 11; lyric 10's end (original 58) is limited to the end of the audio (original 57 = clip 46). Edit them with the on-site Lyrics Timestamp Editor or by hand.",
+  "section": {
+    "start": 0,
+    "end": 46
+  },
+  "lines": [
+    {
+      "id": 1,
+      "hinglish": "Dil duba, dil duba",
+      "banglish": "Mon hariye gelo, mon dube gelo",
+      "start": 1,
+      "end": 4
+    },
+    {
+      "id": 2,
+      "hinglish": "Neelee aankhon mein ye dil duba",
+      "banglish": "Tomar nil chokher majhei amar mon hariye gelo",
+      "start": 5,
+      "end": 6
+    },
+    {
+      "id": 3,
+      "hinglish": "Mahboobaa, mahboobaa",
+      "banglish": "O amar priyotoma, amar priyotoma",
+      "start": 7,
+      "end": 10
+    },
+    {
+      "id": 4,
+      "hinglish": "Bas ye jaan le, mahboobaa",
+      "banglish": "Shudhu etuku jene rekho, amar priyotoma",
+      "start": 10,
+      "end": 13
+    },
+    {
+      "id": 5,
+      "hinglish": "Dil duba, dil duba, neelee aankhon mein ye dil duba",
+      "banglish": "Mon hariye gelo, mon dube gelo, tomar nil chokher majhei amar mon hariye gelo",
+      "start": 24,
+      "end": 26
+    },
+    {
+      "id": 6,
+      "hinglish": "Mahboobaa, mahboobaa, bas ye jaan le, mahboobaa",
+      "banglish": "O amar priyotoma, amar priyotoma, shudhu etuku jene rekho, amar priyotoma",
+      "start": 27,
+      "end": 29
+    },
+    {
+      "id": 7,
+      "hinglish": "Ashiq hoon, deewaanaa hoon",
+      "banglish": "Ami tomar preme pagol, ami tomar ekjon premik",
+      "start": 30,
+      "end": 32
+    },
+    {
+      "id": 8,
+      "hinglish": "Tere liye kuch bhee kar jaaoongaa",
+      "banglish": "Tomar jonno ami shob kichu korte pari",
+      "start": 33,
+      "end": 35
+    },
+    {
+      "id": 9,
+      "hinglish": "Ishq mein tere jeeta hoon",
+      "banglish": "Tomar bhalobashay amar ei beche thaka",
+      "start": 36,
+      "end": 41
+    },
+    {
+      "id": 10,
+      "hinglish": "Tere liye hee mar jaaoongaa",
+      "banglish": "Tomar jonno amar bhalobasha shob kichur cheye boro",
+      "start": 42,
+      "end": 46
+    }
+  ]
+}
