@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="gb-version" content="FINALISM-2027-VISITOR">
+<meta name="gb-version" content="FINALISM-2027-VISITOR-HOTFIX">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#1F1030">
 <title>ONLY FOR YOU</title>
@@ -6426,7 +6426,7 @@ document.addEventListener('keydown', e => {
   if (typeof OWNER !== 'undefined' && OWNER) return;
   window.__gbCh14Visitor = 1;
 
-  var SES_KEY = 'anushaNbSession';
+  var SES_KEY = 'anushaNbSessionV';
   var CFG_CACHE = 'gbCh14.config.v1';
   var FEED_CACHE = 'gbCh14.feed.v1';
   var NB_CACHE = 'gbCh14.notebook.v1';
@@ -6496,17 +6496,66 @@ document.addEventListener('keydown', e => {
       return payload && payload.sub ? String(payload.sub) : null;
     } catch (e) { return null; }
   }
-  function getSession() {
-    var s = loadJson(SES_KEY, null);
+  var _rfPromise = null;
+  function normalizeSession(s) {
     if (!s || !s.access_token) return null;
-    var expMs = s.expires_at ? (s.expires_at > 1e12 ? s.expires_at : s.expires_at * 1000) : 0;
-    if (expMs && expMs < Date.now() + 15000) return null;
     var uid = (s.user && s.user.id) ? String(s.user.id) : decodeJwtSub(s.access_token);
     if (uid) {
       s.user_id = uid;
       if (!s.user) s.user = { id: uid };
     }
     return s;
+  }
+  function getRawSession() {
+    var s = loadJson(SES_KEY, null);
+    return (s && s.access_token) ? s : null;
+  }
+  function sessionExpMs(s) {
+    return (s && s.expires_at) ? (s.expires_at > 1e12 ? s.expires_at : s.expires_at * 1000) : 0;
+  }
+  function refreshVisitorSession() {
+    if (_rfPromise) return _rfPromise;
+    var s = getRawSession();
+    var c = getCfg();
+    if (!s || !s.refresh_token || !c || !c.url || !c.key) return Promise.resolve(null);
+    _rfPromise = fetch(c.url.replace(/\/+$/, '') + '/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST',
+      headers: { 'apikey': c.key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: s.refresh_token })
+    }).then(function (r) {
+      if (!r.ok) return null;
+      return r.json().then(function (j) {
+        if (!j || !j.access_token) return null;
+        var next = {
+          access_token: j.access_token,
+          refresh_token: j.refresh_token || s.refresh_token,
+          expires_at: Date.now() + ((j.expires_in || 3600) * 1000)
+        };
+        try { localStorage.setItem(SES_KEY, JSON.stringify(next)); } catch (e) {}
+        return normalizeSession(next);
+      });
+    }).catch(function () { return null; }).then(function (res) {
+      _rfPromise = null;
+      return res;
+    });
+    return _rfPromise;
+  }
+  function getSession() {
+    var s = getRawSession();
+    if (!s) return null;
+    var expMs = sessionExpMs(s);
+    if (expMs && expMs < Date.now() + 15000) {
+      if (s.refresh_token && isOnline() && !_rfPromise) {
+        refreshVisitorSession().then(function (refreshed) {
+          if (refreshed && state.open) {
+            try { renderFeed(); } catch (e) {}
+            try { loadFeed(); } catch (e) {}
+          }
+        });
+      }
+      return null;
+    }
+    return normalizeSession(s);
   }
   function isOnline() { return navigator.onLine !== false; }
 
