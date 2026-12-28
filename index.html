@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="gb-version" content="FINALISM-2027-VISITOR-HOTFIX">
+<meta name="gb-version" content="FINALISM-2027-VISITOR-UPD2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#1F1030">
 <title>ONLY FOR YOU</title>
@@ -4361,28 +4361,50 @@ document.addEventListener('keydown', e => {
 </script>
 
 <script id="gb-pwa">
-/* GiftBox PWA: install button + safe automatic updates (V15). */
+/* GiftBox PWA: install button + safe independent automatic updates (FINALISM-2027-UPD2). */
 (() => {
+  const APP_ID = 'visitor';
   const VER = (document.querySelector('meta[name="gb-version"]') || {}).content || 'dev';
   const isStandalone = () => { try { return window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: minimal-ui)').matches || window.navigator.standalone === true; } catch (e) { return false; } };
-  const API = window.GBUpdate = { version: VER, state: 'idle', check: () => check(true), apply: () => applyNow() };
+  const API = window.GBUpdate = { app: APP_ID, version: VER, latest: null, state: 'idle', check: () => check(true), apply: () => applyNow() };
   const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
-  let regP = null, shown = false, dismissedUntil = 0, applying = false, lastCheck = 0;
+  let regP = null, shown = false, dismissedUntil = 0, applying = false, lastCheck = 0, remoteVer = null;
 
-  /* ---------- service worker + update detection ---------- */
+  /* ---------- independent manifest check (never crosses Owner/Visitor) ---------- */
+  async function checkManifest() {
+    if (!navigator.onLine) return null;
+    try {
+      const r = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) return null;
+      const j = await r.json();
+      if (!j || !j.version) return null;
+      if (j.app && j.app !== APP_ID) return null;
+      const vUpper = String(j.version).toUpperCase();
+      if (APP_ID === 'owner' && vUpper.includes('VISITOR')) return null;
+      if (APP_ID === 'visitor' && vUpper.includes('OWNER')) return null;
+      if (j.version !== VER) {
+        remoteVer = j.version;
+        API.latest = j.version;
+        return j;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  /* ---------- service worker + immediate update detection ---------- */
   if (sw) {
     const start = () => {
       regP = sw.register('./service-worker.js', { scope: './', updateViaCache: 'none' }).then(r => {
         track(r);
+        check(true);
         sw.ready.then(rr => { try { if (rr.active) rr.active.postMessage({ type: 'PRECACHE_ALL' }); } catch (e) {} }).catch(() => {});
         return r;
       }).catch(err => { console.warn('GiftBox offline support could not start:', err); return null; });
-      setTimeout(() => check(false), 4000);
     };
     if (document.readyState === 'complete') start(); else window.addEventListener('load', start);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) check(false); });
-    window.addEventListener('online', () => check(false));
-    setInterval(() => { if (!document.hidden) check(false); }, 20 * 60 * 1000);
+    window.addEventListener('online', () => check(true));
+    setInterval(() => { if (!document.hidden) check(false); }, 15 * 60 * 1000);
   }
   function track(reg) {
     if (!reg) return;
@@ -4391,25 +4413,42 @@ document.addEventListener('keydown', e => {
       const w = reg.installing; if (!w) return;
       API.state = 'downloading'; document.documentElement.dataset.gbUpdate = 'downloading';
       w.addEventListener('statechange', () => {
-        if (w.state === 'installed' && sw.controller) ready(reg);                 // fully downloaded and verified, waiting for the go-ahead
-        else if (w.state === 'redundant' && API.state === 'downloading') { API.state = 'idle'; document.documentElement.dataset.gbUpdate = 'idle'; }
+        if (w.state === 'installed' && sw.controller) ready(reg);
+        else if (w.state === 'redundant' && API.state === 'downloading') {
+          API.state = remoteVer ? 'available' : 'idle';
+          document.documentElement.dataset.gbUpdate = API.state;
+        }
       });
     });
   }
   async function check(force) {
     if (!sw || !navigator.onLine) return;
-    const now = Date.now(); if (!force && now - lastCheck < 30000) return; lastCheck = now;
-    try { const reg = await (regP || sw.getRegistration('./')); if (reg) { track(reg); await reg.update(); } } catch (e) {}
+    const now = Date.now(); if (!force && now - lastCheck < 20000) return; lastCheck = now;
+    try {
+      const newer = await checkManifest();
+      const reg = await (regP || sw.getRegistration('./'));
+      if (reg) {
+        track(reg);
+        if (reg.waiting && sw.controller) { ready(reg); return; }
+        await reg.update();
+      }
+      if (newer && (!reg || (!reg.waiting && !reg.installing))) {
+        API.state = 'available';
+        API.reg = reg || null;
+        document.documentElement.dataset.gbUpdate = 'available';
+        if (!shown) { shown = true; offer(); }
+      }
+    } catch (e) {}
   }
   function ready(reg) {
     API.state = 'ready'; API.reg = reg; document.documentElement.dataset.gbUpdate = 'ready';
     if (!shown) { shown = true; offer(); }
   }
 
-  /* ---------- the banner (only when nothing is being typed / no permission screen is open) ---------- */
+  /* ---------- non-intrusive update banner ---------- */
   let box = null;
-  const css = '#gb-update{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translate(-50%,26px);opacity:0;pointer-events:none;z-index:100002;width:min(calc(100vw - 24px),390px);box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:12px 12px 12px 16px;border-radius:22px;background:linear-gradient(160deg,rgba(60,28,68,.97),rgba(24,10,40,.98));border:1px solid rgba(232,197,138,.5);box-shadow:0 14px 44px rgba(0,0,0,.55),0 0 28px rgba(232,197,138,.12);color:#FBF4EF;font:400 12.5px/1.35 system-ui,sans-serif;transition:opacity .4s ease,transform .4s ease}'
-    + '#gb-update.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}#gb-update .t{flex:1;min-width:0}#gb-update b{display:block;font:600 14px/1.25 Georgia,serif;font-style:italic;color:#f6e2bd;margin-bottom:2px}#gb-update span{opacity:.82}'
+  const css = '#gb-update{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translate(-50%,26px);opacity:0;pointer-events:none;z-index:100002;width:min(calc(100vw - 24px),396px);box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:12px 12px 12px 16px;border-radius:22px;background:linear-gradient(160deg,rgba(60,28,68,.97),rgba(24,10,40,.98));border:1px solid rgba(232,197,138,.5);box-shadow:0 14px 44px rgba(0,0,0,.55),0 0 28px rgba(232,197,138,.12);color:#FBF4EF;font:400 12.5px/1.35 system-ui,sans-serif;transition:opacity .4s ease,transform .4s ease}'
+    + '#gb-update.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}#gb-update .t{flex:1;min-width:0}#gb-update b{display:block;font:600 14px/1.25 Georgia,serif;font-style:italic;color:#f6e2bd;margin-bottom:2px}#gb-update span{opacity:.85}'
     + '#gb-update button{flex:none;min-height:40px;border-radius:999px;font:500 13px system-ui,sans-serif;cursor:pointer;padding:0 14px}'
     + '#gb-update .go{border:1px solid rgba(255,236,200,.6);background:linear-gradient(135deg,#fff0c9,#e8c58a 52%,#d3a46a);color:#2a1237}#gb-update .go[disabled]{opacity:.65}'
     + '#gb-update .later{border:1px solid rgba(232,197,138,.35);background:transparent;color:#f3dcc0;padding:0 10px}'
@@ -4418,34 +4457,62 @@ document.addEventListener('keydown', e => {
     if (box) return box;
     const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
     box = document.createElement('div'); box.id = 'gb-update'; box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite');
-    box.innerHTML = '<div class="t"><b>New update available</b><span class="m">Your memories stay safe. It only takes a moment.</span></div><button type="button" class="later">Later</button><button type="button" class="go">Update now</button>';
+    box.innerHTML = '<div class="t"><b>New version available</b><span class="m">Your memories stay safe. Ready to update.</span></div><button type="button" class="later">Later</button><button type="button" class="go">Update now</button>';
     document.body.appendChild(box);
-    box.querySelector('.later').onclick = () => { box.classList.remove('on'); dismissedUntil = Date.now() + 30 * 60 * 1000; shown = false; setTimeout(() => { if (API.state === 'ready') { shown = true; offer(); } }, 30 * 60 * 1000 + 500); };
+    box.querySelector('.later').onclick = () => {
+      box.classList.remove('on');
+      dismissedUntil = Date.now() + 20 * 60 * 1000;
+      shown = false;
+      setTimeout(() => { if (API.state === 'ready' || API.state === 'available') { shown = true; offer(); } }, 20 * 60 * 1000 + 500);
+    };
     box.querySelector('.go').onclick = () => applyNow();
     return box;
   }
-  const editing = () => { const a = document.activeElement; return !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) && (a.value === undefined || String(a.value).length > 0 || a.isContentEditable); };
-  const busy = () => document.hidden || editing() || document.documentElement.classList.contains('gbv-hold') || !!document.querySelector('#gbv-intro.show');
+  const busy = () => document.hidden || document.documentElement.classList.contains('gbv-hold') || !!document.querySelector('#gbv-intro.show');
   function offer() {
     if (Date.now() < dismissedUntil) return;
-    if (busy() || !document.body) { setTimeout(offer, 2500); return; }                   // wait until she is not typing and no permission screen is open
+    if (busy() || !document.body) { setTimeout(offer, 2000); return; }
     build();
     let rec = false; try { rec = !!(window.GBVoice && GBVoice.state && GBVoice.state().recording); } catch (e) {}
-    box.querySelector('.m').textContent = rec ? 'Your current voice memory is saved first. Nothing is lost.' : 'Your memories stay safe. It only takes a moment.';
+    const label = remoteVer ? ('Version ' + remoteVer + ' is ready. ') : '';
+    box.querySelector('.m').textContent = rec ? 'Your current voice memory saves first. Nothing is lost.' : (label + 'Your data stays safe.');
     requestAnimationFrame(() => box.classList.add('on'));
   }
   async function applyNow() {
-    if (applying) return; const reg = API.reg || (await (regP || (sw && sw.getRegistration('./')))); if (!reg || !reg.waiting) return;
-    applying = true; const go = box && box.querySelector('.go'); if (go) { go.disabled = true; go.textContent = 'Updating…'; }
+    if (applying) return;
+    applying = true;
+    const go = box && box.querySelector('.go');
+    if (go) { go.disabled = true; go.textContent = 'Updating…'; }
     try {
-      const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();                        // lets any open field save itself
-      if (window.GBVoice && GBVoice.settle) await Promise.race([GBVoice.settle(), new Promise(r => setTimeout(r, 8000))]);   // finish + store the current voice memory
-      await new Promise(r => setTimeout(r, 300));
-    } catch (e) {}
-    let done = false; const reload = () => { if (done) return; done = true; location.reload(); };
-    sw.addEventListener('controllerchange', reload);
-    try { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (e) { reload(); }
-    setTimeout(reload, 6000);
+      const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();
+      if (window.GBVoice && GBVoice.settle) await Promise.race([GBVoice.settle(), new Promise(r => setTimeout(r, 8000))]);
+      const reg = API.reg || (sw && await (regP || sw.getRegistration('./')));
+      if (reg && !reg.waiting) {
+        try { await reg.update(); } catch (e) {}
+        if (reg.installing) {
+          await new Promise(resolve => {
+            const w = reg.installing;
+            const done = () => resolve();
+            const timer = setTimeout(done, 12000);
+            w.addEventListener('statechange', () => {
+              if (w.state === 'installed' || w.state === 'activated' || w.state === 'redundant') { clearTimeout(timer); done(); }
+            });
+          });
+        }
+      }
+      if (reg && reg.waiting && sw) {
+        let reloaded = false;
+        const reload = () => { if (reloaded) return; reloaded = true; location.reload(); };
+        sw.addEventListener('controllerchange', reload);
+        try { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (e) { reload(); }
+        setTimeout(reload, 6000);
+        return;
+      }
+      location.reload();
+    } catch (e) {
+      applying = false;
+      if (go) { go.disabled = false; go.textContent = 'Update now'; }
+    }
   }
 
   /* ---------- install button (unchanged behaviour) ---------- */
@@ -4479,7 +4546,6 @@ document.addEventListener('keydown', e => {
       }
       return;
     }
-    // No beforeinstallprompt (already installed, unsupported browser, or Chrome has not offered yet)
     const standalone = (function(){ try { return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true; } catch(e){ return false; } })();
     if (standalone || window.__gbInstalled) {
       alert('This app is already installed.');

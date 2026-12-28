@@ -6,7 +6,8 @@
    * An update never switches on its own while the app is open: the page shows "New update available", and only "Update now" (or the next
      time the app is opened from scratch) activates it. Only caches that start with this app's PREFIX are ever touched (Owner and Visitor are separate).
    * Supabase and every other origin are never intercepted. localStorage / IndexedDB (voice queue, notebook, session) are never touched. */
-const VERSION = 'FINALISM-2027-VISITOR-HOTFIX';
+const VERSION = 'FINALISM-2027-VISITOR-UPD2';
+const APP_ID = 'visitor';
 const PREFIX = 'giftbox-visitor-';
 const CACHE_NAME = PREFIX + VERSION;
 const CORE_RE = /^\.\/(index\.html|manifest\.json|icons\/icon-(192|512|512-maskable)\.png)$/;
@@ -15,8 +16,8 @@ const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
 async function loadManifest() {
   try {
-    const r = await fetch(new Request('./version.json', { cache: 'no-store' }));
-    if (r.ok) { const j = await r.json(); if (j && j.files && j.version) return j; }
+    const r = await fetch(new Request('./version.json?t=' + Date.now(), { cache: 'no-store' }));
+    if (r.ok) { const j = await r.json(); if (j && j.files && j.version && (!j.app || j.app === APP_ID)) return j; }
   } catch (e) {}
   return null;
 }
@@ -32,6 +33,7 @@ self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const hadActive = !!self.registration.active;                         // false = very first install, true = this is an update
     const man = await loadManifest();
+    if (man && man.app && man.app !== APP_ID) throw new Error('manifest app mismatch: ' + man.app + ' != ' + APP_ID);
     if (man && man.version !== VERSION) throw new Error('version.json (' + man.version + ') does not match this worker (' + VERSION + ') - deploy still propagating, will retry');
     const others = (await caches.keys()).filter(k => k.startsWith(PREFIX) && k !== CACHE_NAME);
     const legacy = others.some(k => /-v\d+$/.test(k));                      // installed by an older build without the update banner
