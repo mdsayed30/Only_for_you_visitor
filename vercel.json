@@ -27,7 +27,7 @@
       ]
     },
     {
-      "source": "/(index.html)?",
+      "source": "/",
       "headers": [
         {
           "key": "Cache-Control",
@@ -36,7 +36,29 @@
       ]
     },
     {
-      "source": "/manifest\\.(json|webmanifest)",
+      "source": "/index.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, must-revalidate, max-age=0"
+        }
+      ]
+    },
+    {
+      "source": "/manifest.json",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/manifest+json"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, max-age=0"
+        }
+      ]
+    },
+    {
+      "source": "/manifest.webmanifest",
       "headers": [
         {
           "key": "Content-Type",

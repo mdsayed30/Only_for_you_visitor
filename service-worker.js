@@ -6,13 +6,22 @@
    * An update never switches on its own while the app is open: the page shows "New update available", and only "Update now" (or the next
      time the app is opened from scratch) activates it. Only caches that start with this app's PREFIX are ever touched (Owner and Visitor are separate).
    * Supabase and every other origin are never intercepted. localStorage / IndexedDB (voice queue, notebook, session) are never touched. */
-const VERSION = 'FINALISM-2027-VISITOR-UPD2';
+const VERSION = 'FINALISM-2027-VISITOR-UPD3';
 const APP_ID = 'visitor';
 const PREFIX = 'giftbox-visitor-';
 const CACHE_NAME = PREFIX + VERSION;
 const CORE_RE = /^\.\/(index\.html|manifest\.json|icons\/icon-(192|512|512-maskable)\.png)$/;
 const FALLBACK = ['./index.html', './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-512-maskable.png'];
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
+
+
+async function reportProgress(payload) {
+  try {
+    const cs = await self.clients.matchAll({ includeUncontrolled: true, type: 'window' });
+    const msg = Object.assign({ type: 'UPDATE_PROGRESS', app: APP_ID, version: VERSION }, payload);
+    for (const c of cs) { try { c.postMessage(msg); } catch (e) {} }
+  } catch (e) {}
+}
 
 async function loadManifest() {
   try {
@@ -45,6 +54,9 @@ self.addEventListener('install', event => {
     const list = man ? Object.keys(man.files) : FALLBACK;
     const cache = await caches.open(CACHE_NAME);
     const fetched = [], reused = [];
+    let processed = 0;
+    const totalFiles = list.length || 1;
+    if (hadActive) await reportProgress({ stage: 'downloading', done: 0, total: totalFiles });
     try {
       for (const p of list) {
         const core = CORE_RE.test(p);
@@ -56,13 +68,20 @@ self.addEventListener('install', event => {
             if (r) { await cache.put(p, r); reused.push(p); continue; }
           }
           await cache.put(p, await fetchVerified(p, meta)); fetched.push(p);
-        } catch (e) { if (hadActive || core) throw e; }                       // an update must be complete; a first install may fill the rest later
+        } catch (e) { if (hadActive || core) throw e; }
+        processed++;
+        if (hadActive && (processed === totalFiles || processed % 4 === 0)) {
+          await reportProgress({ stage: 'downloading', done: processed, total: totalFiles });
+        }                       // an update must be complete; a first install may fill the rest later
       }
       const idx = await cache.match('./index.html'); if (idx) await cache.put('./', idx.clone());
       if (man) await cache.put('./version.json', new Response(JSON.stringify(man), { headers: { 'Content-Type': 'application/json' } }));
+      if (hadActive) await reportProgress({ stage: 'verifying', done: totalFiles, total: totalFiles });
       await cache.put('./__install.json', new Response(JSON.stringify({ version: VERSION, fetched, reused, at: Date.now() }), { headers: { 'Content-Type': 'application/json' } }));
+      if (hadActive) await reportProgress({ stage: 'complete', done: totalFiles, total: totalFiles });
     } catch (e) {
       await caches.delete(CACHE_NAME);                                       // never leave a half-downloaded version behind
+      if (hadActive) await reportProgress({ stage: 'error', message: String(e && e.message || 'Download failed') });
       throw e;                                                               // install fails -> the current version keeps running untouched
     }
     if (!hadActive || legacy) await self.skipWaiting();                      // first install, or the one-time hop from a build that has no banner

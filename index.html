@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="gb-version" content="FINALISM-2027-VISITOR-UPD2">
+<meta name="gb-version" content="FINALISM-2027-VISITOR-UPD3">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#1F1030">
 <title>ONLY FOR YOU</title>
@@ -4361,14 +4361,29 @@ document.addEventListener('keydown', e => {
 </script>
 
 <script id="gb-pwa">
-/* GiftBox PWA: install button + safe independent automatic updates (FINALISM-2027-UPD2). */
+/* GiftBox PWA: install button + PREMIUM FULL-SCREEN independent update experience (FINALISM-2027-UPD3). */
 (() => {
   const APP_ID = 'visitor';
   const VER = (document.querySelector('meta[name="gb-version"]') || {}).content || 'dev';
+  const SEEN_KEY = 'gbUpdate.activated.' + APP_ID;
   const isStandalone = () => { try { return window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: minimal-ui)').matches || window.navigator.standalone === true; } catch (e) { return false; } };
-  const API = window.GBUpdate = { app: APP_ID, version: VER, latest: null, state: 'idle', check: () => check(true), apply: () => applyNow() };
+  const API = window.GBUpdate = { app: APP_ID, version: VER, latest: null, state: 'idle', stage: 'idle', check: () => check(true), apply: () => applyNow() };
   const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
-  let regP = null, shown = false, dismissedUntil = 0, applying = false, lastCheck = 0, remoteVer = null;
+  let regP = null, shown = false, dismissedVer = null, applying = false, lastCheck = 0, remoteMan = null;
+
+  /* ---------- mark current running version as activated (prevents repeated prompts!) ---------- */
+  try { if (VER && VER !== 'dev') localStorage.setItem(SEEN_KEY, VER); } catch (e) {}
+
+  function matchesApp(man) {
+    if (!man || !man.version) return false;
+    if (man.app && man.app !== APP_ID) return false;
+    const vu = String(man.version).toUpperCase();
+    if (APP_ID === 'owner' && vu.includes('VISITOR')) return false;
+    if (APP_ID === 'visitor' && vu.includes('OWNER')) return false;
+    return true;
+  }
+
+  function getActivated() { try { return localStorage.getItem(SEEN_KEY) || VER; } catch (e) { return VER; } }
 
   /* ---------- independent manifest check (never crosses Owner/Visitor) ---------- */
   async function checkManifest() {
@@ -4377,13 +4392,9 @@ document.addEventListener('keydown', e => {
       const r = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
       if (!r.ok) return null;
       const j = await r.json();
-      if (!j || !j.version) return null;
-      if (j.app && j.app !== APP_ID) return null;
-      const vUpper = String(j.version).toUpperCase();
-      if (APP_ID === 'owner' && vUpper.includes('VISITOR')) return null;
-      if (APP_ID === 'visitor' && vUpper.includes('OWNER')) return null;
-      if (j.version !== VER) {
-        remoteVer = j.version;
+      if (!matchesApp(j)) return null;
+      if (j.version !== VER && j.version !== getActivated()) {
+        remoteMan = j;
         API.latest = j.version;
         return j;
       }
@@ -4391,8 +4402,24 @@ document.addEventListener('keydown', e => {
     return null;
   }
 
-  /* ---------- service worker + immediate update detection ---------- */
+  /* ---------- listen to REAL file progress from this app's Service Worker ---------- */
   if (sw) {
+    sw.addEventListener('message', ev => {
+      const d = ev.data || {};
+      if (d.type !== 'UPDATE_PROGRESS') return;
+      if (d.app && d.app !== APP_ID) return;
+      if (d.stage === 'downloading') {
+        const pct = (d.total > 0 && typeof d.done === 'number') ? Math.min(100, Math.round((d.done / d.total) * 100)) : null;
+        setUiStage('downloading', pct, d.total > 0 ? ('Downloading files (' + d.done + '/' + d.total + ')…') : 'Downloading update…');
+      } else if (d.stage === 'verifying') {
+        setUiStage('verifying', 100, 'Verifying integrity…');
+      } else if (d.stage === 'complete') {
+        setUiStage('installing', 100, 'Prepared and verified. Ready to activate.');
+      } else if (d.stage === 'error') {
+        setUiStage('error', null, 'Download interrupted. Your current version is completely safe.');
+      }
+    });
+
     const start = () => {
       regP = sw.register('./service-worker.js', { scope: './', updateViaCache: 'none' }).then(r => {
         track(r);
@@ -4406,83 +4433,178 @@ document.addEventListener('keydown', e => {
     window.addEventListener('online', () => check(true));
     setInterval(() => { if (!document.hidden) check(false); }, 15 * 60 * 1000);
   }
+
   function track(reg) {
     if (!reg) return;
-    if (reg.waiting && sw.controller) ready(reg);
+    /* First Launch Protection: only treat waiting worker as an update if a controller ALREADY exists! */
+    if (reg.waiting && sw.controller) {
+      checkManifest().then(() => { if (dismissedVer !== (API.latest || 'waiting')) ready(reg); });
+    }
     reg.addEventListener('updatefound', () => {
       const w = reg.installing; if (!w) return;
+      if (!sw.controller) return; /* Fresh installation — NEVER show update screen! */
       API.state = 'downloading'; document.documentElement.dataset.gbUpdate = 'downloading';
       w.addEventListener('statechange', () => {
         if (w.state === 'installed' && sw.controller) ready(reg);
         else if (w.state === 'redundant' && API.state === 'downloading') {
-          API.state = remoteVer ? 'available' : 'idle';
+          API.state = remoteMan ? 'available' : 'idle';
           document.documentElement.dataset.gbUpdate = API.state;
         }
       });
     });
   }
+
   async function check(force) {
     if (!sw || !navigator.onLine) return;
-    const now = Date.now(); if (!force && now - lastCheck < 20000) return; lastCheck = now;
+    const now = Date.now(); if (!force && now - lastCheck < 18000) return; lastCheck = now;
     try {
       const newer = await checkManifest();
       const reg = await (regP || sw.getRegistration('./'));
       if (reg) {
         track(reg);
-        if (reg.waiting && sw.controller) { ready(reg); return; }
+        if (reg.waiting && sw.controller && (newer || remoteMan)) { ready(reg); return; }
         await reg.update();
       }
-      if (newer && (!reg || (!reg.waiting && !reg.installing))) {
-        API.state = 'available';
+      if (newer && sw.controller && dismissedVer !== newer.version) {
+        API.state = (reg && reg.waiting) ? 'ready' : 'available';
         API.reg = reg || null;
-        document.documentElement.dataset.gbUpdate = 'available';
-        if (!shown) { shown = true; offer(); }
+        document.documentElement.dataset.gbUpdate = API.state;
+        if (!shown) { shown = true; showScreen(); }
       }
     } catch (e) {}
   }
+
   function ready(reg) {
     API.state = 'ready'; API.reg = reg; document.documentElement.dataset.gbUpdate = 'ready';
-    if (!shown) { shown = true; offer(); }
+    if (!sw.controller) return; /* Never show on fresh install */
+    if (remoteMan && remoteMan.version === getActivated()) return; /* Never repeat activated version */
+    if (dismissedVer && remoteMan && dismissedVer === remoteMan.version) return;
+    if (!shown) { shown = true; showScreen(); }
+    else setUiStage('ready', 100, 'Verified and ready to install.');
   }
 
-  /* ---------- non-intrusive update banner ---------- */
-  let box = null;
-  const css = '#gb-update{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translate(-50%,26px);opacity:0;pointer-events:none;z-index:100002;width:min(calc(100vw - 24px),396px);box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:12px 12px 12px 16px;border-radius:22px;background:linear-gradient(160deg,rgba(60,28,68,.97),rgba(24,10,40,.98));border:1px solid rgba(232,197,138,.5);box-shadow:0 14px 44px rgba(0,0,0,.55),0 0 28px rgba(232,197,138,.12);color:#FBF4EF;font:400 12.5px/1.35 system-ui,sans-serif;transition:opacity .4s ease,transform .4s ease}'
-    + '#gb-update.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}#gb-update .t{flex:1;min-width:0}#gb-update b{display:block;font:600 14px/1.25 Georgia,serif;font-style:italic;color:#f6e2bd;margin-bottom:2px}#gb-update span{opacity:.85}'
-    + '#gb-update button{flex:none;min-height:40px;border-radius:999px;font:500 13px system-ui,sans-serif;cursor:pointer;padding:0 14px}'
-    + '#gb-update .go{border:1px solid rgba(255,236,200,.6);background:linear-gradient(135deg,#fff0c9,#e8c58a 52%,#d3a46a);color:#2a1237}#gb-update .go[disabled]{opacity:.65}'
-    + '#gb-update .later{border:1px solid rgba(232,197,138,.35);background:transparent;color:#f3dcc0;padding:0 10px}'
-    + '@media(prefers-reduced-motion:reduce){#gb-update{transition:none}}';
-  function build() {
-    if (box) return box;
-    const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
-    box = document.createElement('div'); box.id = 'gb-update'; box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite');
-    box.innerHTML = '<div class="t"><b>New version available</b><span class="m">Your memories stay safe. Ready to update.</span></div><button type="button" class="later">Later</button><button type="button" class="go">Update now</button>';
-    document.body.appendChild(box);
-    box.querySelector('.later').onclick = () => {
-      box.classList.remove('on');
-      dismissedUntil = Date.now() + 20 * 60 * 1000;
+  /* ---------- PREMIUM CINEMATIC FULL-SCREEN UPDATE EXPERIENCE ---------- */
+  let screen = null;
+  const css = `
+#gb-upd-screen{position:fixed;inset:0;z-index:2147483640;display:flex;align-items:center;justify-content:center;padding:22px;box-sizing:border-box;
+  background:radial-gradient(circle at 20% 18%,rgba(138,79,191,.38),transparent 46%),radial-gradient(circle at 82% 80%,rgba(232,197,138,.18),transparent 42%),linear-gradient(165deg,#0f071c 0%,#1f1033 52%,#120820 100%);
+  color:#fbf4ef;font-family:system-ui,-apple-system,sans-serif;opacity:0;pointer-events:none;transition:opacity .45s ease;overflow:hidden}
+#gb-upd-screen.on{opacity:1;pointer-events:auto}
+#gb-upd-screen::before{content:"";position:absolute;inset:-40%;background:radial-gradient(circle at 50% 50%,rgba(255,228,176,.06) 0%,transparent 55%);animation:gbUpdPulse 7s ease-in-out infinite alternate;pointer-events:none}
+@keyframes gbUpdPulse{from{transform:scale(.95);opacity:.65}to{transform:scale(1.08);opacity:1}}
+.gb-upd-stars{position:absolute;inset:0;pointer-events:none;opacity:.55;background-image:radial-gradient(1.5px 1.5px at 14% 22%,#fff,transparent),radial-gradient(1.5px 1.5px at 78% 16%,#f7e2b8,transparent),radial-gradient(1px 1px at 64% 72%,#e6c7ff,transparent),radial-gradient(1.5px 1.5px at 28% 82%,#fff,transparent),radial-gradient(1px 1px at 88% 58%,#f7e2b8,transparent);animation:gbUpdTwinkle 5s ease-in-out infinite alternate}
+@keyframes gbUpdTwinkle{from{opacity:.35}to{opacity:.75}}
+.gb-upd-card{position:relative;width:min(100%,410px);max-height:90vh;overflow-y:auto;padding:28px 22px 24px;border-radius:26px;text-align:center;
+  background:linear-gradient(165deg,rgba(46,24,68,.88),rgba(20,10,36,.94));border:1px solid rgba(232,197,138,.42);
+  box-shadow:0 28px 70px rgba(0,0,0,.68),inset 0 1px 0 rgba(255,255,255,.12);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  transform:translateY(16px) scale(.97);transition:transform .45s cubic-bezier(.22,1,.36,1)}
+#gb-upd-screen.on .gb-upd-card{transform:translateY(0) scale(1)}
+.gb-upd-badge{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#f6e2bd;background:rgba(232,197,138,.14);border:1px solid rgba(232,197,138,.36);margin-bottom:14px}
+.gb-upd-h{margin:0 0 10px;font:700 clamp(24px,6.4vw,30px)/1.15 Georgia,serif;letter-spacing:.03em;color:#fff4dc;text-shadow:0 2px 18px rgba(232,197,138,.28)}
+.gb-upd-sub{margin:0 0 16px;font-size:13.5px;line-height:1.5;color:rgba(251,244,239,.84)}
+.gb-upd-wn{text-align:left;padding:12px 14px;border-radius:16px;background:rgba(12,6,22,.45);border:1px solid rgba(232,197,138,.22);margin-bottom:16px}
+.gb-upd-wn h4{margin:0 0 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#f2d193}
+.gb-upd-wn ul{margin:0;padding-left:18px;font-size:12.5px;line-height:1.45;color:rgba(251,244,239,.88)}
+.gb-upd-wn li{margin-bottom:3px}
+.gb-upd-prog{margin:10px 0 16px;text-align:left}
+.gb-upd-bar{height:8px;width:100%;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden}
+.gb-upd-fill{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#c99ef5,#f6d99a,#fff1cc);transition:width .3s ease}
+.gb-upd-fill.indet{width:42%;animation:gbUpdIndet 1.25s ease-in-out infinite}
+@keyframes gbUpdIndet{0%{transform:translateX(-110%)}100%{transform:translateX(260%)}}
+.gb-upd-meta{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:rgba(251,244,239,.82);margin-top:6px}
+.gb-upd-go{width:100%;min-height:50px;border:1px solid rgba(255,238,198,.7);border-radius:999px;cursor:pointer;font:700 14.5px/1 system-ui,sans-serif;letter-spacing:.06em;
+  background:linear-gradient(135deg,#fff0c9 0%,#e8c58a 52%,#d2a163 100%);color:#230f30;box-shadow:0 10px 28px rgba(232,197,138,.28);transition:transform .16s ease,opacity .2s ease}
+.gb-upd-go:active{transform:scale(.98)}
+.gb-upd-go[disabled]{opacity:.68;cursor:default}
+.gb-upd-later{margin-top:10px;width:100%;min-height:38px;border:1px solid rgba(232,197,138,.28);border-radius:999px;background:transparent;color:rgba(243,220,192,.85);font:500 12.5px system-ui,sans-serif;cursor:pointer}
+.gb-upd-safe{margin-top:12px;font-size:11px;color:rgba(251,244,239,.62)}
+@media (prefers-reduced-motion:reduce){#gb-upd-screen,#gb-upd-screen::before,.gb-upd-stars,.gb-upd-card,.gb-upd-fill.indet{animation:none !important;transition:none !important}}
+`;
+
+  function buildScreen() {
+    if (screen) return screen;
+    const st = document.createElement('style'); st.id = 'gb-upd-css'; st.textContent = css; document.head.appendChild(st);
+    screen = document.createElement('div');
+    screen.id = 'gb-upd-screen';
+    screen.setAttribute('role', 'dialog');
+    screen.setAttribute('aria-modal', 'true');
+    screen.setAttribute('aria-label', 'New Update Available');
+    const items = (remoteMan && Array.isArray(remoteMan.whatsNew) && remoteMan.whatsNew.length)
+      ? remoteMan.whatsNew
+      : ['Performance improvements and reliability fixes.', 'Enhanced update verification for safer installs.', 'All existing memories, messages, and settings stay intact.'];
+    const listHtml = items.map(t => '<li>' + String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) + '</li>').join('');
+    const verLabel = remoteMan && remoteMan.version ? remoteMan.version : 'New Release';
+    screen.innerHTML =
+      '<div class="gb-upd-stars" aria-hidden="true"></div>' +
+      '<div class="gb-upd-card">' +
+        '<div class="gb-upd-badge">✨ ' + (APP_ID === 'owner' ? 'OWNER' : 'VISITOR') + ' • ' + verLabel + '</div>' +
+        '<h2 class="gb-upd-h">A NEW UPDATE IS HERE</h2>' +
+        '<p class="gb-upd-sub">A newer verified version of ONLY FOR YOU is ready. Your memories, chats, photos, and login session stay completely safe.</p>' +
+        '<div class="gb-upd-wn"><h4>What’s New</h4><ul>' + listHtml + '</ul></div>' +
+        '<div class="gb-upd-prog">' +
+          '<div class="gb-upd-bar"><div class="gb-upd-fill" id="gb-upd-fill"></div></div>' +
+          '<div class="gb-upd-meta"><span id="gb-upd-stage">Ready to update</span><span id="gb-upd-pct"></span></div>' +
+        '</div>' +
+        '<button type="button" class="gb-upd-go" id="gb-upd-go">UPDATE NOW</button>' +
+        '<button type="button" class="gb-upd-later" id="gb-upd-later">Maybe Later</button>' +
+        '<div class="gb-upd-safe">Your current working version remains safe if anything is interrupted.</div>' +
+      '</div>';
+    document.body.appendChild(screen);
+    screen.querySelector('#gb-upd-go').onclick = () => applyNow();
+    screen.querySelector('#gb-upd-later').onclick = () => {
+      dismissedVer = (remoteMan && remoteMan.version) || 'waiting';
+      screen.classList.remove('on');
       shown = false;
-      setTimeout(() => { if (API.state === 'ready' || API.state === 'available') { shown = true; offer(); } }, 20 * 60 * 1000 + 500);
     };
-    box.querySelector('.go').onclick = () => applyNow();
-    return box;
+    return screen;
   }
-  const busy = () => document.hidden || document.documentElement.classList.contains('gbv-hold') || !!document.querySelector('#gbv-intro.show');
-  function offer() {
-    if (Date.now() < dismissedUntil) return;
-    if (busy() || !document.body) { setTimeout(offer, 2000); return; }
-    build();
-    let rec = false; try { rec = !!(window.GBVoice && GBVoice.state && GBVoice.state().recording); } catch (e) {}
-    const label = remoteVer ? ('Version ' + remoteVer + ' is ready. ') : '';
-    box.querySelector('.m').textContent = rec ? 'Your current voice memory saves first. Nothing is lost.' : (label + 'Your data stays safe.');
-    requestAnimationFrame(() => box.classList.add('on'));
+
+  function setUiStage(stage, pct, label) {
+    API.stage = stage;
+    if (!screen) return;
+    const fill = screen.querySelector('#gb-upd-fill');
+    const stEl = screen.querySelector('#gb-upd-stage');
+    const pctEl = screen.querySelector('#gb-upd-pct');
+    const go = screen.querySelector('#gb-upd-go');
+    if (stEl) stEl.textContent = label || stage;
+    if (fill) {
+      if (typeof pct === 'number' && isFinite(pct)) {
+        fill.classList.remove('indet');
+        fill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+        if (pctEl) pctEl.textContent = Math.round(pct) + '%';
+      } else if (stage === 'downloading' || stage === 'verifying' || stage === 'installing') {
+        fill.classList.add('indet');
+        if (pctEl) pctEl.textContent = '';
+      } else {
+        fill.classList.remove('indet');
+        fill.style.width = stage === 'error' ? '0%' : fill.style.width;
+        if (pctEl) pctEl.textContent = '';
+      }
+    }
+    if (go && stage === 'error') {
+      applying = false;
+      go.disabled = false;
+      go.textContent = 'RETRY UPDATE';
+    }
   }
+
+  function showScreen() {
+    if (!document.body) { setTimeout(showScreen, 250); return; }
+    buildScreen();
+    if (API.state === 'ready') setUiStage('ready', 100, 'Verified & ready to install');
+    requestAnimationFrame(() => screen.classList.add('on'));
+  }
+
   async function applyNow() {
     if (applying) return;
+    if (!navigator.onLine) {
+      setUiStage('error', null, 'You are offline. Reconnect and tap Retry Update.');
+      return;
+    }
     applying = true;
-    const go = box && box.querySelector('.go');
-    if (go) { go.disabled = true; go.textContent = 'Updating…'; }
+    const go = screen && screen.querySelector('#gb-upd-go');
+    if (go) { go.disabled = true; go.textContent = 'PREPARING…'; }
+    setUiStage('downloading', null, 'Checking & downloading new version…');
     try {
       const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();
       if (window.GBVoice && GBVoice.settle) await Promise.race([GBVoice.settle(), new Promise(r => setTimeout(r, 8000))]);
@@ -4490,32 +4612,36 @@ document.addEventListener('keydown', e => {
       if (reg && !reg.waiting) {
         try { await reg.update(); } catch (e) {}
         if (reg.installing) {
-          await new Promise(resolve => {
+          await new Promise((resolve, reject) => {
             const w = reg.installing;
-            const done = () => resolve();
-            const timer = setTimeout(done, 12000);
+            const timer = setTimeout(() => resolve(), 25000);
             w.addEventListener('statechange', () => {
-              if (w.state === 'installed' || w.state === 'activated' || w.state === 'redundant') { clearTimeout(timer); done(); }
+              if (w.state === 'installed' || w.state === 'activated') { clearTimeout(timer); resolve(); }
+              else if (w.state === 'redundant') { clearTimeout(timer); reject(new Error('Install aborted')); }
             });
           });
         }
       }
       if (reg && reg.waiting && sw) {
+        setUiStage('installing', 100, 'Activating new version…');
+        if (go) go.textContent = 'INSTALLING…';
+        if (remoteMan && remoteMan.version) {
+          try { localStorage.setItem(SEEN_KEY, remoteMan.version); } catch (e) {}
+        }
         let reloaded = false;
-        const reload = () => { if (reloaded) return; reloaded = true; location.reload(); };
+        const reload = () => { if (reloaded) return; reloaded = true; setUiStage('complete', 100, 'Completed! Reloading…'); location.reload(); };
         sw.addEventListener('controllerchange', reload);
         try { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch (e) { reload(); }
         setTimeout(reload, 6000);
         return;
       }
-      location.reload();
+      setUiStage('error', null, 'Update could not finish preparing. Your current version is safe.');
     } catch (e) {
-      applying = false;
-      if (go) { go.disabled = false; go.textContent = 'Update now'; }
+      setUiStage('error', null, 'Download failed. Your current version is safe—tap Retry.');
     }
   }
 
-  /* ---------- install button (unchanged behaviour) ---------- */
+  /* ---------- install button (unchanged identity & behaviour) ---------- */
   const btn = document.createElement('button');
   btn.type = 'button'; btn.id = 'gb-install'; btn.textContent = 'Install App';
   btn.setAttribute('aria-label', 'Install Sayed and Anusha app');
