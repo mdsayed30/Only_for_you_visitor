@@ -1,9 +1,9 @@
 {
  "app": "visitor",
- "version": "FINALISM-2027-VISITOR-UPD3",
- "integrity": "5291f3ce5599a8f4",
+ "version": "FINALISM-2027-VISITOR-PWA4",
+ "integrity": "f1b15f4eef467910",
  "commit": "",
- "built": "2026-12-28 08:53:26",
+ "built": "2027-01-01 14:10:03",
  "whatsNew": [
   "Premium full-screen update experience with live stage progress.",
   "Improved PWA install compatibility and exact Vercel cache headers.",
@@ -23,8 +23,8 @@
    "s": 330697
   },
   "./index.html": {
-   "h": "482025c55ae8f7c6",
-   "s": 7082197
+   "h": "4f5e35cd72b9699b",
+   "s": 7082522
   },
   "./lyrics-v6.json": {
    "h": "081ea713a167a75d",

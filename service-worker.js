@@ -6,7 +6,7 @@
    * An update never switches on its own while the app is open: the page shows "New update available", and only "Update now" (or the next
      time the app is opened from scratch) activates it. Only caches that start with this app's PREFIX are ever touched (Owner and Visitor are separate).
    * Supabase and every other origin are never intercepted. localStorage / IndexedDB (voice queue, notebook, session) are never touched. */
-const VERSION = 'FINALISM-2027-VISITOR-UPD3';
+const VERSION = 'FINALISM-2027-VISITOR-PWA4';
 const APP_ID = 'visitor';
 const PREFIX = 'giftbox-visitor-';
 const CACHE_NAME = PREFIX + VERSION;
@@ -43,7 +43,7 @@ self.addEventListener('install', event => {
     const hadActive = !!self.registration.active;                         // false = very first install, true = this is an update
     const man = await loadManifest();
     if (man && man.app && man.app !== APP_ID) throw new Error('manifest app mismatch: ' + man.app + ' != ' + APP_ID);
-    if (man && man.version !== VERSION) throw new Error('version.json (' + man.version + ') does not match this worker (' + VERSION + ') - deploy still propagating, will retry');
+    if (hadActive && man && man.version !== VERSION) throw new Error('version.json (' + man.version + ') does not match this worker (' + VERSION + ') - deploy still propagating, will retry');
     const others = (await caches.keys()).filter(k => k.startsWith(PREFIX) && k !== CACHE_NAME);
     const legacy = others.some(k => /-v\d+$/.test(k));                      // installed by an older build without the update banner
     let oldCache = null, oldFiles = null;
@@ -68,7 +68,7 @@ self.addEventListener('install', event => {
             if (r) { await cache.put(p, r); reused.push(p); continue; }
           }
           await cache.put(p, await fetchVerified(p, meta)); fetched.push(p);
-        } catch (e) { if (hadActive || core) throw e; }
+        } catch (e) { if (hadActive) throw e; }
         processed++;
         if (hadActive && (processed === totalFiles || processed % 4 === 0)) {
           await reportProgress({ stage: 'downloading', done: processed, total: totalFiles });
@@ -130,7 +130,7 @@ async function staleWhileRevalidate(request) {
    With no saved page it waits for the network. The saved page is only ever written by the installer above, so page and files always match. */
 async function networkFirstNav(request) {
   const cache = await caches.open(CACHE_NAME);
-  const saved = (await cache.match('./index.html')) || (await cache.match('./'));
+  const saved = (await cache.match('./index.html', { ignoreSearch: true })) || (await cache.match('./', { ignoreSearch: true }));
   const net = fetch(request, { cache: 'no-cache' });
   if (!saved) {
     try { return await net; } catch (e) {
